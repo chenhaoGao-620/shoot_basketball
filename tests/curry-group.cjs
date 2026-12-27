@@ -88,7 +88,9 @@ const root=path.resolve(__dirname,'..');
    await p.check('#groupConfirm');const judged=await dump();
    if(judged.indices.length<3)assert.ok(judged.metrics.every(m=>m.mean===null&&m.variance===null));
    for(const r of d.rows){
-     await p.click('[data-row="'+r.index+'"]');
+     const button=p.locator('#groupTable [data-row="'+r.index+'"]');
+     await button.scrollIntoViewIfNeeded();
+     await button.click();
      await p.waitForFunction(t=>Math.abs(document.querySelector('#groupVideo').currentTime-t)<.002&&!document.querySelector('#groupVideo').seeking,r.shot.release,{timeout:5000}).catch(async e=>{
        console.error('Playback seek',r.clipId,r.shot.release,await p.locator('#groupVideo').evaluate(v=>[v.currentTime,v.seeking,v.readyState]),await p.innerText('#groupTime'));
        throw e;
@@ -120,7 +122,11 @@ const root=path.resolve(__dirname,'..');
    const after=await dump(),history=after.sources[1].trackHistory;
    if(found){
      assert.equal(history.identityReviews[0].decision,'unknown');
-     assert.equal(history.identityGroups.length,2);
+     // A single-frame detection does not establish a second tracked segment.
+     const review=history.identityReviews[0];
+     assert.equal(history.identityGroups.length,review.active?2:1);
+     assert.ok(!history.identityGroups.some(group=>group.includes(review.from.id)&&group.includes(review.to.id)));
+     assert.equal(history.identityGroups.some(group=>group.includes(review.to.id)),review.active);
      assert.equal(history.identityReviews[0].linked,false);
      await p.click(two+'[data-act=identity]');
      await p.waitForSelector('#identityLog canvas');await p.click('#close');
