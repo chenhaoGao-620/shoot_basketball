@@ -1,0 +1,124 @@
+// Offline UI integration fixture. Demo supplies known landmarks and a simulated stop.
+// The app performs the real review, phase detection, calibration, filtering and export.
+'use strict';
+const assert=require('node:assert/strict'),{chromium}=require('playwright');
+const fs=require('node:fs'),path=require('node:path');
+const root=path.resolve(__dirname,'..'),url=require('node:url').pathToFileURL(path.join(root,'index.html')).href;
+(async()=>{
+ const b=await chromium.launch({channel:'msedge'});
+ try{
+  const p=await b.newPage({viewport:{width:1360,height:890}}),errors=[];
+  p.setDefaultTimeout(9500);
+  p.on('pageerror',e=>{errors.push(e.message);console.error(e)});
+  p.on('request',r=>{if(/^https?:/.test(r.url()))errors.push(r.url())});
+  await p.context().setOffline(true);
+  await p.goto(url);
+  const data=await p.evaluate(async()=>{
+    let id=0;
+    Pose.identify=async v=>({lm:Demo.raw[Math.round(v.currentTime*30)].lm,t:v.currentTime,trackId:'P00'+(++id)});
+    Pose.scan=async(v,hz,sig,progress,region,seed,prefix)=>structuredClone(Demo.raw).map((f,i)=>{
+      const first=Math.round(seed.t*hz);
+      if(i<first)return prefix[i];
+      if(!first&&i>=225)return {t:f.t,trackId:null,track:i===225?'cut':'stopped',cut:i===225,lm:null,breakTrack:i===225};
+      return {...f,trackId:seed.trackId,track:'tracked',breakTrack:i===first&&first>0,selectionId:i===first?seed.trackId:undefined};
+    });
+    const c=document.createElement('canvas');c.width=960;c.height=540;
+    const ctx=c.getContext('2d'),stream=c.captureStream(30);
+    const recorder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8',videoBitsPerSecond:2200000});
+    const chunks=[];recorder.ondataavailable=e=>chunks.push(e.data);
+    const done=new Promise(resolve=>recorder.onstop=resolve);
+    recorder.start();
+    const start=performance.now();let elapsed=0;
+    while(elapsed<15){
+      elapsed=(performance.now()-start)/1000;Demo.draw(ctx,elapsed);
+      await new Promise(resolve=>setTimeout(resolve,24));
+    }
+    recorder.stop();await done;stream.getTracks().forEach(track=>track.stop());
+    const reader=new FileReader();
+    return await new Promise(resolve=>{
+      reader.onload=()=>resolve(reader.result.split(',')[1]);
+      reader.readAsDataURL(new Blob(chunks));
+    });
+  });
+  await p.click('#upload');
+  const file={name:'模拟跨镜六投.webm',mimeType:'video/webm',buffer:Buffer.from(data,'base64')};
+  await p.setInputFiles('#file',file);
+  await p.waitForSelector('#regionSeek:enabled');await p.selectOption('#hz','30');
+  await require('./choose-target.cjs')(p,'center');
+  const done=()=>p.waitForSelector('dialog[open]',{state:'hidden'});
+  await done();
+  console.log('Simulated cut',await p.innerText('#trackingWarning'));
+  await p.click('#reselect');
+  await p.waitForFunction(()=>document.querySelector('#regionTime').textContent.startsWith('7.50'));
+  await p.click('#identify');await p.click('[data-decision=same]:enabled');await p.click('#start');await done();
+  assert.ok(await p.isVisible('#singleAcross'));assert.ok(!await p.isChecked('#acrossConfirm'));
+  const chart=p.locator('#shotChart'),mean=chart.locator('.groupMean'),read=chart.locator('.sc-pool');
+  assert.equal(await mean.count(),0);
+  await p.check('#acrossConfirm');
+  console.log(await p.innerText('#crossNote'),await p.innerText('#crossCount'));
+  assert.match(await p.innerText('#crossCount'),/6 \/ 6/);
+  assert.equal(await chart.locator('[data-mode=overlay]').getAttribute('aria-pressed'),'true');
+  assert.equal(await chart.locator('svg').count(),1);
+  assert.equal(await chart.locator('[data-line]').count(),84);
+  assert.ok(await mean.count()>0);
+  console.log('Simulated angular',await read.innerText());
+  assert.match(await read.innerText(),/统计有效 6 \/ 6 投.*均值.*样本方差/);
+  if(process.env.SNAP)await chart.screenshot({path:path.join(root,'verification','跨镜六投模拟角速度.png'),animations:'disabled'});
+  await p.click('#crossDetails summary');
+  await p.uncheck('#crossTrials input[data-trial="1"]');
+  assert.equal(await chart.locator('[data-line]').count(),70);
+  assert.equal(await chart.locator('[data-line="1"]').count(),0);
+  assert.match(await read.innerText(),/统计有效 5 \/ 5 投/);
+  await chart.locator('[data-replay="4"]').click();
+  assert.ok(+await p.inputValue('#seek')>=10&&+await p.inputValue('#seek')<12.5);
+  assert.ok(await p.isChecked('#acrossConfirm'));
+  assert.ok(!await p.isChecked('#crossTrials input[data-trial="1"]'));
+  await p.check('#crossTrials input[data-trial="1"]');
+  await p.fill('#singleHeight','189');await p.press('#singleHeight','Tab');
+  const mark=async start=>{
+    await p.selectOption('#singleScale .scale-clip','1:'+start);
+    await p.click('#singleScale .calibrate');await p.waitForSelector('#calPlay:enabled');
+    assert.equal(+await p.getAttribute('#calSeek','min'),start/30);
+    await p.locator('#calSeek').evaluate((el,t)=>{el.value=t;el.dispatchEvent(new Event('input'))},start?(start+1)/30:0);
+    await p.waitForSelector('#calPlay:enabled');
+    const r=await p.locator('#calCanvas').boundingBox();
+    for(const [x,y] of [[425,155],[410,470]])await p.mouse.click(r.x+(x+.5)*r.width/960,r.y+(y+.5)*r.height/540);
+    assert.ok(await p.isEnabled('#calConfirm'),await p.innerText('#calNote'));
+    await p.check('#calConfirm');await p.click('#calSave');await done();
+  };
+  await mark(0);assert.equal(await mean.count(),0);
+  assert.equal(await chart.locator('[data-line="3"] circle').count(),0);
+  await mark(225);assert.ok(await mean.count()>0);
+  console.log('Simulated calibrated speed',await read.innerText());
+  assert.match(await read.innerText(),/统计有效 6 \/ 6 投.*均值.*样本方差.*m\/s/);
+  await p.click('#reportToggle');await p.click('#export');
+  const [dl]=await Promise.all([p.waitForEvent('download'),p.click('#json')]);
+  const d=JSON.parse(fs.readFileSync(await dl.path(),'utf8'));
+  assert.deepEqual(d.crossComparison.indices,[0,1,2,3,4,5]);assert.ok(d.crossComparison.joined);
+  assert.deepEqual(d.relativeSpeed.calibrations.map(c=>[c.valid,c.trackStart]),[[true,0],[true,225]]);
+  assert.ok(d.relativeSpeed.allowed&&d.angularVelocity.allowed);
+  assert.ok(d.raw[225].cut&&d.raw[225].breakTrack);
+  await p.click('#close');await p.click('#reportClose');
+  await p.uncheck('#acrossConfirm');
+  assert.equal(await mean.count(),0);assert.ok(await read.isHidden());
+  await p.click('#groupOpen');await p.setInputFiles('#groupFiles',file);
+  await p.click('#groupPrepare');await require('./choose-target.cjs')(p,'center');
+  await p.click('#groupStart');await p.waitForSelector('#groupOutput:visible');
+  await p.click('#groupList [data-act=prepare]');
+  await p.waitForFunction(()=>document.querySelector('#regionTime').textContent.startsWith('7.50'));
+  await p.click('#identify');await p.click('[data-decision=same]:enabled');await p.click('#start');
+  await p.click('#groupStart');await p.waitForSelector('#groupAcross:visible');
+  assert.ok(!await p.isChecked('#groupConfirm'));
+  await p.check('#groupConfirm');
+  assert.match(await p.innerText('#groupChart .sc-pool'),/统计有效 6 \/ 6 投.*均值.*样本方差/);
+  await p.uncheck('#groupTable input[data-include="3"]');
+  assert.equal(await p.locator('#groupChart [data-line]').count(),70);
+  assert.equal(await p.locator('#groupChart [data-line="3"]').count(),0);
+  await p.setViewportSize({width:390,height:854});
+  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'group mobile overflow');
+  await p.click('#groupBack');await p.check('#acrossConfirm');
+  assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'single mobile overflow');
+  assert.deepEqual(errors,[]);
+  console.log('Simulated offline UI, selection, playback, independent scales and export passed');
+ }finally{await b.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});

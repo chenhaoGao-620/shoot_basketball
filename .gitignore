@@ -1,0 +1,32 @@
+# User recordings, stills, raw exports and private verification sessions
+*.mp4
+*.mov
+*.m4v
+*.webm
+*.avi
+*.mkv
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.gif
+*.csv
+*.jsonl
+*.json
+!vendor/registry.json
+/verification/
+/字母哥投篮复测/
+/tools/*.html
+# Local environments and secrets
+node_modules/
+.env
+.env.*
+*.key
+*.pem
+*.log
+*.tmp
+*.bak
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/

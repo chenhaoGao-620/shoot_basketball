@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' file: blob: data:; connect-src blob:; script-src 'self' file: blob: 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' file:; object-src 'none'; base-uri 'none'">
+<title>投篮稳定性分析 · ARC LAB</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="results.css">
+<link rel="stylesheet" href="shot-chart.css">
+<link rel="stylesheet" href="group.css">
+<link rel="stylesheet" href="calibration.css">
+</head>
+<body>
+<header><div class="wrap bar">
+<div class="brand"><svg width="34" height="34" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="16" fill="#ff6730"/><path d="M4 6Q12 18 27 27M27 5L5 27M14 0Q16 17 0 18M32 14Q16 15 18 32" fill="none" stroke="#242624" stroke-width="2"/></svg>ARC LAB<span>投篮实验室</span></div>
+<div class="actions"><span class="local"><i data-i="shield"></i>视频仅在本机处理</span><button id="guide" class="plain"><i data-i="book"></i>拍摄指南</button></div>
+</div></header>
+<main class="wrap">
+<section class="headline">
+ <div><div class="row"><h1>投篮稳定性分析</h1><span id="source">模拟示例</span></div><div id="meta"></div></div>
+ <div class="actions"><button id="addRef"><i data-i="compare"></i><span>添加参考动作</span></button><button id="groupOpen">多视频合组</button><button class="primary" id="upload"><i data-i="upload"></i>上传我的视频</button></div>
+</section>
+<section id="groupWorkspace" hidden>
+ <div class="g-head">
+  <div><h1>多视频合组分析</h1><p id="groupMeta">分别选择同一人的视频，逐段确认球员，再合并投篮结果。</p></div>
+  <div class="g-actions"><button id="groupBack">返回单视频</button><button id="groupAdd" class="primary"><i data-i="upload"></i>添加视频</button></div>
+ </div>
+ <input type="file" id="groupFiles" accept="video/*,.mp4,.m4v,.mov,.webm" multiple hidden>
+ <section class="panel" id="groupQueue">
+  <div class="g-head"><h2>本组视频 <small id="groupCount"></small></h2>
+   <div class="g-actions"><label>投篮手 <select id="groupSide"><option value="right">右手</option><option value="left">左手</option></select></label><label>采样率 <select id="groupHz"><option value="30">30 Hz</option><option value="15">15 Hz</option></select></label>
+   <button class="plain" id="groupClear">清空本组</button></div></div>
+  <button id="groupEmpty">点此选择视频，或将多段视频拖到这里。可以分次添加。</button>
+  <div id="groupList"></div>
+  <div id="groupStep" class="g-head" hidden><p id="groupHint"></p><div class="g-actions"><button id="groupPrepare">逐段确认球员</button><button id="groupStart" class="primary">开始合组分析</button></div></div>
+  <div class="g-head" id="groupWorking" hidden><progress id="groupProgress" value="0" max="1"></progress><span role="status" id="groupProgressNote"></span><button id="groupCancel">停止分析</button></div>
+  <p id="groupMessage" role="status"></p>
+ </section>
+ <div id="groupOutput" hidden>
+  <div id="groupAcross" class="pool-note" hidden><b>跨镜投篮对比</b><span></span><button id="poolSettings">核对条件与投次</button></div>
+  <div id="groupScale"></div>
+  <section class="panel" id="groupChart" aria-label="跨视频出手对齐总图" hidden></section>
+  <section class="panel" id="groupReport">
+   <div class="g-head"><h2>组内一致性</h2><div class="g-actions"><button id="groupCsv">逐投 CSV</button><button id="groupJson">合组 JSON</button></div></div>
+   <label class="g-confirm"><input type="checkbox" id="groupConfirm">我已逐段核对球员与出手标记，确认是同一人、同侧固定机位、相近角度和距离、同一投法及播放速度，没有重复投篮。</label>
+   <div id="groupVerdict" aria-live="polite"></div>
+   <p>按各项有效投次分别统计，至少 3 次才计算均值及样本方差。方差反映观测离散度，不能判断动作对错、发力或是否命中。</p>
+  </section>
+  <section class="panel" id="groupTrials">
+   <div class="g-head"><h2>逐投结果</h2><small>时间均为所在视频的本地时间。点投次可回看、校正。</small></div>
+   <div id="groupTable" class="dataScroll"></div>
+  </section>
+  <details class="panel" id="groupDetails"><summary>展开合组详细报告 · 逐点速度、偏差与组内统计</summary>
+   <div id="groupSpeedDetails"></div><h3>分阶段姿态指标</h3><div class="dataScroll" id="groupMetrics"></div>
+  </details>
+  <section class="panel" id="groupPlayer" hidden>
+   <div class="g-head"><h2 id="groupPlaybackTitle">回看与校正</h2><button class="plain" id="groupReturn">回到总图 ↑</button></div>
+   <div class="g-review">
+    <div class="g-video"><video id="groupVideo" controls muted playsinline preload="metadata"></video><canvas id="groupBones"></canvas></div>
+    <div class="g-editor">
+     <p id="groupReviewHint"></p><div class="g-actions"><button id="groupPrev">上一帧</button><b id="groupTime"></b><button id="groupNext">下一帧</button></div>
+     <input id="groupSeek" aria-label="合组视频逐帧定位" type="range" min="0" step="1" value="0">
+     <select id="groupPick" aria-label="要校正的投次"></select>
+     <div class="g-actions"><button id="groupPickRelease" hidden>出手选帧 ±10</button><button id="groupSave" class="primary">标记此帧</button><button id="groupRemoveMark">移除标记</button><button id="groupAuto" class="plain">恢复自动标记</button></div>
+     <p id="groupEditNote" role="status"></p>
+    </div>
+   </div>
+  </section>
+ </div>
+</section>
+<nav class="heading" id="modeBar" hidden aria-label="分析模式">
+ <div class="segment"><button id="solo">我的分析</button><button id="pairMode">参考对照</button></div>
+ <button class="plain secondary" id="removeRef">移除参考</button>
+</nav>
+<section id="pair" class="panel" hidden>
+ <div class="heading">
+  <h2>参考动作对照</h2>
+  <div id="pairPhases" class="segment" aria-label="对齐阶段"><button data-phase="load">蓄力</button><button data-phase="release">出手</button><button data-phase="follow">随挥</button></div>
+ </div>
+ <div id="pairWarning" class="targetWarning" hidden><span></span><button id="refSelect">重选参考人物</button><button id="ownSelect">重选我的人物</button></div>
+ <div class="id-summary" id="refIdentity" hidden><span></span><button id="refIdentityInspect">查看参考身份记录</button></div>
+ <div class="frameGrid">
+  <section>
+   <div class="heading"><b>参考动作</b><select id="refPick" aria-label="选择参考投次"></select></div>
+   <div class="still"><canvas id="refCanvas" aria-label="参考视频阶段画面"></canvas><span id="refTime"></span></div>
+   <div class="heading"><small id="refName"></small><button class="plain" id="refEdit">校正出手</button></div>
+  </section>
+  <section>
+   <div class="heading"><b>我的动作</b><select id="ownPick" aria-label="选择我的投次"></select></div>
+   <div class="still"><canvas id="ownCanvas" aria-label="我的视频阶段画面"></canvas><span id="ownTime"></span>
+   <button id="pairUpload"><i data-i="upload"></i>上传我的视频</button></div>
+   <div class="heading"><small id="ownName"></small><button class="plain" id="ownEdit">回看与校正</button></div>
+  </section>
+ </div>
+ <label id="verifyView" hidden><input type="checkbox" id="sameView">我已核对出手帧。两段均从各自投篮手一侧固定拍摄，角度相近，投法、距离和播放速度一致。</label>
+ <div id="pairSummary" aria-live="polite">
+  <h3 id="pairTitle"></h3><p id="pairReason"></p><p id="pairCue"></p>
+  <button id="pairJump" class="plain" hidden></button>
+ </div>
+ <details id="pairDetails" hidden><summary>查看逐项差异</summary><div id="compareData"></div>
+  <p class="limits">差值为我的动作减去参考动作。角度为二维投影，蓄力至出手按视频时间估计。回看提示采用约 8°、躯干 6°、时间 100 毫秒或两段采样间隔之和中的较大值。小差异可能来自取帧和跟踪误差。</p>
+ </details>
+ <p class="limits">仅对照所选两投。参考动作由你选择，不是通用标准。姿态差异无法说明命中或发力大小。</p>
+</section>
+<div id="single">
+ <div id="trackingWarning" class="targetWarning" role="status" hidden><span></span><button id="trackJump">回看中断处</button><button id="reselect">重新框选球员</button></div>
+ <div id="identitySummary" class="id-summary" hidden><span></span><button id="identityInspect">查看身份核对记录</button></div>
+ <section id="singleAcross" class="panel cross-shots" hidden>
+  <div class="g-head"><h2>跨镜投篮对比</h2><span id="crossCount"></span></div>
+  <label class="g-confirm"><input type="checkbox" id="acrossConfirm">我已核对出手点，确认各镜头为同侧固定机位、视角与距离相近，投法和播放速度一致，无重复投篮。将完整投篮同图对比。</label>
+  <p id="crossNote" role="status"></p>
+  <details id="crossDetails" hidden><summary>选择投次与查看排除原因</summary><div id="crossTrials"></div></details>
+ </section>
+<div id="singleScale"></div>
+<section class="panel" id="shotChart" aria-label="多次投篮关节角度总图" hidden></section>
+<div class="layout">
+ <section class="panel player" id="player">
+  <div id="view">
+   <canvas id="stage" width="1440" height="810" aria-label="投篮动作回放与关节叠加"></canvas>
+   <div class="over"><div class="shotnav"><button id="prev" title="上一投" aria-label="上一投"><i data-i="back"></i></button><strong id="position"></strong><button id="next" title="下一投" aria-label="下一投"><i data-i="next"></i></button></div>
+   <div class="overButtons"><button id="scope" title="切换全身和投篮侧骨架" aria-pressed="true">全身</button><button id="bones" aria-pressed="true"><i data-i="pose"></i>骨架<span></span></button></div></div>
+   <div id="key" class="key"><span>左侧</span><span>右侧</span><span>躯干</span></div>
+   <span id="trackBadge" class="trackBadge" hidden></span>
+   <div class="transport">
+    <div id="rail"><div id="marks"></div><input type="range" id="seek" min="0" max="15" step=".001" value="0" aria-label="视频时间"></div>
+    <div class="row"><button id="play" title="播放或暂停（空格）" aria-label="播放"><i data-i="play"></i></button>
+    <button id="stepBack" title="上一采样帧（←）" aria-label="上一采样帧"><i data-i="leftFrame"></i></button><button id="stepNext" title="下一采样帧（→）" aria-label="下一采样帧"><i data-i="rightFrame"></i></button>
+    <span id="clock"></span><div class="spacer"></div><select id="rate" aria-label="播放速度"><option value=".25">0.25×</option><option value=".5" selected>0.5×</option><option value="1">1.0×</option><option value="1.5">1.5×</option></select>
+    <button id="expand" aria-label="全屏回放" title="全屏回放"><i data-i="expand"></i></button></div>
+   </div>
+  </div>
+  <div class="phases"><div id="phases"></div><button id="pickRelease" hidden>出手选帧 ±10</button><button id="correct" class="plain"><i data-i="pin"></i>校正出手</button></div>
+ </section>
+ <section class="panel overview" id="overview" aria-live="polite">
+  <div class="heading"><h2>本组稳定性</h2><small id="overviewCount"></small></div>
+  <div class="assessment">
+   <h3 id="verdict"></h3>
+   <p id="why"></p>
+   <button id="quickReview" class="plain" hidden></button>
+  </div>
+  <label id="confirmGroup" hidden><input type="checkbox" id="sameConditions">已核对同一人、同侧固定机位、同距离及投法，脚步和防守条件相近</label>
+  <div class="practice">
+   <div class="row"><i data-i="bulb"></i><h3 id="focus"></h3></div>
+   <p id="drill"></p>
+  </div>
+  <p class="limits">仅凭姿态无法判断是否命中，练习也不保证提高命中率。</p>
+ </section>
+</div>
+<button id="reportToggle" aria-controls="report" aria-expanded="false">
+ <i data-i="book"></i><span>展开详细分析报告</span><small>速度差异 · 均值与方差 · 逐投数据与导出</small><i data-i="next"></i>
+</button>
+<div id="report" hidden>
+ <div class="heading reportHead"><span id="sampling"></span><button id="export"><i data-i="download"></i>导出数据</button></div>
+ <section id="notice" hidden></section>
+ <section class="panel" id="trackHistory" hidden></section>
+ <section class="panel" id="singleSpeedDetails"></section>
+<section class="panel compareCurves" id="curvePanel">
+ <div class="heading"><h2>分阶段统计 · 均值与方差</h2>
+  <div class="curveOptions">
+   <select id="curveSide" aria-label="观察身体侧别"><option value="right">右侧</option><option value="left">左侧</option></select>
+   <select id="curvePhase" aria-label="选择对齐阶段"><option value="rise">屈膝低点 → 出手标记</option><option value="finish">出手标记 → 早期随挥</option></select>
+  </div>
+ </div>
+ <p id="curveStatus"></p>
+ <div id="curvePlot">
+  <div id="curveKeys"></div>
+  <div class="curveCaption"><span>细线为各投</span><strong>均值 °</strong><b>样本方差 °²</b><span>灰色斜线为缺失区间</span></div>
+  <div id="multiGraph"></div>
+  <div id="curveRead" role="status"></div>
+  <input type="range" id="curveCursor" aria-label="逐点检查均值和样本方差" min="0" max="10" step="1" value="5">
+  <div id="curveGaps"></div>
+ </div>
+ <div id="curveTrials"></div>
+ <div id="curveAdvice"></div>
+ <details id="curveMethod"><summary>怎样对齐和读图</summary>
+  <p>横轴把各投的同一阶段分别缩放为 0–100%，原始用时保留在详报中。出手标记由姿态估计或人工指定，此处只比较标记后约 0.23 秒的早期随挥。上方主图另展示出手后 1.5 秒。横轴相同不代表用时相同。各点取该投最近一次真实采样，未在缺口补值。</p>
+  <p>先确认同一人和练习条件。阶段两端、跟踪或机位不可靠的投篮会被排除。每个位置须至少 3 投，且所有勾选投次均有效才计算均值和样本方差，分母为有效投数减一。线条只连接相邻有效点。点击投次右边的角度可回看该帧。</p>
+  <p>上方每个关节的数值为各共同位置的样本方差的平均值。只有四个关节共同有效的位置达到 60% 且至少 3 个，才作横向比较。拍摄视角、估计抖动、对齐误差和动作幅度都能影响结果。数据与逐投原始时间随 JSON 导出。</p>
+ </details>
+</section>
+ <section class="panel stagePanel">
+  <div class="heading"><h2>全身配合与动作衔接</h2><small id="stageNo"></small></div>
+  <div id="stageList"></div>
+  <p class="explain" id="stageNote"></p>
+ </section>
+ <section class="panel countsPanel">
+   <div class="heading"><h2>各项有效投数</h2><small id="cohort"></small></div>
+   <p id="countNote" class="explain"></p>
+   <div class="dataScroll"><table><thead><tr><th>观察项</th><th>有效 / 同组</th><th>中位数</th><th>四分位距</th><th>逐投依据与限制</th></tr></thead><tbody id="sampleCounts"></tbody></table></div>
+ </section>
+ <div class="layout">
+ <section class="panel summary">
+  <div class="heading"><h2 id="summaryHeading">本组稳定性</h2><button class="plain secondary" id="methods" title="指标如何计算"><i data-i="info"></i>指标说明</button></div>
+  <div class="metrics" id="metrics"></div>
+  <div class="tip">
+   <div class="heading"><b><i data-i="bulb"></i>训练建议</b><div class="row" id="tipnav"><button id="tipPrev" class="plain" aria-label="上一条建议"><i data-i="back"></i></button><span id="tipIndex"></span><button id="tipNext" class="plain" aria-label="下一条建议"><i data-i="next"></i></button></div></div>
+   <div id="tipCopy" aria-live="polite"></div><button id="replay" class="plain"></button>
+  </div>
+ </section>
+ <section class="panel fullBody">
+  <div class="heading"><div class="row"><h2>全身关节追踪</h2><small id="bodyTime"></small></div>
+   <div class="segment" id="viewMode"><button class="selected" data-whole="0">当前帧</button><button data-whole="1">全片覆盖率</button></div>
+  </div>
+  <div id="bodyStatus"></div>
+  <div id="bodyMatrix"></div>
+  <p class="explain" id="bodyCaption"></p>
+ </section>
+ <section class="panel plot"><div class="heading"><h2>单投关节角度曲线</h2><div class="segment" id="joints"><button data-joint="elbow">肘</button><button data-joint="shoulder">肩</button><button data-joint="hip">髋</button><button data-joint="knee">膝</button></div></div>
+  <div class="legend"><span id="jointRead"></span><small>点击曲线定位画面</small></div>
+  <div id="graph"></div>
+ </section>
+ <section class="panel chain"><div class="heading"><h2>动作链时序</h2><small id="chainNo"></small></div><p class="explain">角速度峰值相对出手的时间 · 点按可回看</p><div id="peaks"></div><div id="chainText"></div></section>
+</div>
+<section class="panel tablePanel"><div class="heading"><h2>逐投对比</h2><div class="row"><small id="usable"></small><button id="reset" class="plain secondary"><i data-i="reset"></i>恢复自动标记</button></div></div>
+<div id="table"></div></section>
+<section class="panel" id="printTips"></section>
+<button id="reportClose" class="plain">收起详细报告 ↑</button>
+</div>
+</div>
+<footer><span>二维侧面估计 · 出手时刻请结合原画面复核</span><div><button class="plain" id="example">重新载入示例</button><a href="progress.html" target="_blank" rel="noopener">协作进度 ↗</a></div></footer>
+</main>
+<dialog id="dialog"><div class="heading"><h2 id="title"></h2><button id="close" aria-label="关闭" class="plain"><i data-i="close"></i></button></div><div id="body"></div></dialog>
+<input id="file" type="file" accept="video/*,.mov,.m4v,.webm,.mp4" hidden>
+<div id="toast" role="status" hidden></div>
+<noscript>请使用支持 JavaScript 的 Edge 或 Chrome 打开。</noscript>
+<script src="analysis.js"></script><script src="coach.js"></script><script src="demo.js"></script><script src="pose.js"></script><script src="stages.js"></script><script src="feedback.js"></script><script src="compare.js"></script><script src="roi.js"></script><script src="pair-view.js"></script><script src="curves.js"></script><script src="curve-view.js"></script>
+<script src="identity.js"></script><script src="shot-chart.js"></script><script src="shot-chart-view.js"></script>
+<script src="group-analysis.js"></script><script src="velocity.js"></script><script src="shot-flow.js"></script><script src="flow-review.js"></script>
+<script src="calibration.js"></script><script src="linear.js"></script><script src="curve-quality.js"></script><script src="motion-view.js"></script><script src="frame-picker.js"></script><script src="group-view.js"></script><script src="app.js"></script>
+</body></html>
